@@ -1,0 +1,20 @@
+[theme]
+base = "light"
+primaryColor = "#2457E6"
+backgroundColor = "#F3F5F9"
+secondaryBackgroundColor = "#EEF2F8"
+textColor = "#1B2433"
+linkColor = "#2457E6"
+borderColor = "#E3E7EE"
+showWidgetBorder = true
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+baseRadius = "0.7rem"
+buttonRadius = "0.65rem"
+baseFontSize = 15
+
+[theme.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F5F9"
+
+[client]
+toolbarMode = "minimal"

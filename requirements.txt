@@ -1,4 +1,4 @@
-streamlit>=1.40,<2
+streamlit>=1.67,<2
 boto3>=1.35,<2
 langgraph>=0.3,<2
 fastmcp>=2.0,<4

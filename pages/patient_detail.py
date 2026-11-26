@@ -3,6 +3,7 @@ from datetime import date,datetime
 from zoneinfo import ZoneInfo
 import streamlit as st
 import database as db
+from ui import avatar, card, page_header, section_title
 
 def readable(value):
     if value is None or value=="" or value==[] or value=={}: return "Not recorded"
@@ -19,13 +20,16 @@ def local_time(v):
 
 patient_id=st.session_state.get("selected_patient_id")
 if not patient_id:
-    st.info("Find a patient first.")
-    if st.button("Search Patients"): st.switch_page("pages/patient_records.py")
+    page_header("Patient chart", "No chart is open.")
+    with card("no_patient"):
+        st.markdown('<div class="empty">Search for a patient and open their chart to see details, follow-ups and the clinical timeline.</div>',unsafe_allow_html=True)
+        if st.button("Find a patient",type="primary",icon=":material/search:"): st.switch_page("pages/patient_records.py")
     st.stop()
 try:
     patient=db.get("Patients",patient_id)
     if not patient: raise ValueError("Patient record not found")
     records=db.records_for_patient(patient_id)
+    st.session_state["selected_patient_name"]=patient.get("name") or ""
 except Exception as exc:
     st.error(f"Unable to load patient: {exc}"); st.stop()
 
@@ -72,33 +76,36 @@ def edit_appointment(appointment):
             st.rerun()
         except Exception as exc: st.error(f"Unable to reschedule: {exc}")
 
-head,edit,back=st.columns([5,1,1],vertical_alignment="center")
-with head:
-    st.title(patient.get("name") or "Patient Profile")
-    st.caption("Patient Profile · DOB: "+pretty_date(patient.get("dob")))
-with edit:
-    if st.button("✏️ Edit",type="primary",use_container_width=True): edit_patient()
-with back:
-    if st.button("← Search",use_container_width=True): st.switch_page("pages/patient_records.py")
+def age_text(p):
+    a=p.get("age")
+    return f"{int(a)} years" if a not in (None,"") else "Age not recorded"
+
+with card("profile_head"):
+    head,edit,back=st.columns([5,1,1],vertical_alignment="center")
+    with head:
+        chips=[f"Born {pretty_date(patient.get('dob'))}" if patient.get("dob") else "Date of birth not recorded",age_text(patient),f"ID {patient_id}"]
+        st.markdown('<div class="person">'+avatar(patient.get("name"),"lg")+'<div><div class="profile-name">'+esc(patient.get("name") or "Patient")+'</div><div class="chips">'+"".join(f'<span class="chip">{html.escape(c)}</span>' for c in chips)+'</div></div></div>',unsafe_allow_html=True)
+    with edit:
+        if st.button("Edit details",type="primary",icon=":material/edit:",width="stretch"): edit_patient()
+    with back:
+        if st.button("Back to search",icon=":material/arrow_back:",width="stretch"): st.switch_page("pages/patient_records.py")
 
 left,right=st.columns([1.05,1.8],gap="medium")
 with left:
-    with st.container(border=True):
-        st.subheader("Patient Details")
-        for label,key in [("Date of birth","dob"),("Age","age"),("Phone","phone"),("Email","email"),("Insurance","insurance_company"),("Member ID","insurance_member_id"),("Allergies","allergies"),("Medical history","medical_history")]:
-            st.markdown(f"<div style='margin:5px 0'><span style='color:#607a8a;font-size:.78rem'>{esc(label)}</span><div style='font-size:.94rem'>{esc(patient.get(key))}</div></div>",unsafe_allow_html=True)
-    with st.container(border=True):
-        st.subheader("Follow-up Appointments")
+    with card("details"):
+        section_title("Patient details")
+        fields=[("Phone","phone",False),("Member ID","insurance_member_id",False),("Insurance","insurance_company",True),("Email","email",True),("Address","address",True),("Allergies","allergies",True),("Medical history","medical_history",True)]
+        st.markdown('<div class="fields">'+"".join(f'<div class="{"field-wide" if wide else ""}"><div class="field-label">{esc(label)}</div><div class="field-value">{esc(patient.get(key))}</div></div>' for label,key,wide in fields)+'</div>',unsafe_allow_html=True)
+    with card("followups"):
+        section_title("Follow-up appointments")
         appts=[a for a in records.get("Appointments",[]) if str(a.get("status","")).lower() in ("booked","confirmed","scheduled")]
-        if not appts: st.info("No confirmed follow-up is recorded.")
+        if not appts: st.markdown('<div class="empty">No confirmed follow-up yet. Book one when you save a consultation report.</div>',unsafe_allow_html=True)
         for a in appts:
-            st.success("✓ Scheduled")
-            st.markdown(f"**{pretty_date(a.get('appointment_at'))} · {local_time(a.get('appointment_at'))}**")
-            st.caption(readable(a.get("reason")))
-            if st.button("Edit Appointment",key="edit_"+str(a.get("appointment_id"))): edit_appointment(a)
+            st.markdown(f'<div class="booking"><div class="booking-top"><span class="booking-when">{esc(pretty_date(a.get("appointment_at")))}, {esc(local_time(a.get("appointment_at")))}</span><span class="status-ok">Scheduled</span></div><div class="booking-why">{esc(a.get("reason"))}</div></div>',unsafe_allow_html=True)
+            if st.button("Reschedule",key="edit_"+str(a.get("appointment_id")),type="tertiary",icon=":material/event:"): edit_appointment(a)
 with right:
-    with st.container(border=True):
-        st.subheader("Clinical Timeline")
+    with card("timeline"):
+        section_title("Clinical timeline","Most recent first")
         events=[]
         for c in records.get("Consultations",[]):
             ex=c.get("extracted") or {}
@@ -108,14 +115,15 @@ with right:
             if isinstance(symptoms,list): symptoms=", ".join(str(x) for x in symptoms)
             events.append((str(c.get("created_at") or ""),"Consultation",ex.get("summary") or symptoms or "Clinical report saved",symptoms,meds))
         for a in records.get("Appointments",[]):
-            events.append((str(a.get("appointment_at") or a.get("created_at") or ""),"Appointment · "+str(a.get("status") or "Recorded"),a.get("reason") or "Follow-up", "", []))
+            events.append((str(a.get("appointment_at") or a.get("created_at") or ""),"Appointment "+str(a.get("status") or "recorded").lower(),a.get("reason") or "Follow-up", "", []))
         events.sort(key=lambda x:x[0],reverse=True)
-        if not events: st.info("No clinical events recorded.")
+        if not events: st.markdown('<div class="empty">No consultations or appointments recorded yet.</div>',unsafe_allow_html=True)
         else:
             html_events=[]
             for dt,kind,summary,symptoms,meds in events:
                 medication_text="; ".join(readable(m) for m in meds) if isinstance(meds,list) else readable(meds)
-                extra=(f"<p><b>Symptoms:</b> {esc(symptoms)}</p>" if symptoms else "")+(f"<p><b>Medications discussed:</b> {esc(medication_text)}</p>" if meds else "")
-                html_events.append(f'<div class="timeline-event"><div class="timeline-date">{esc(pretty_date(dt))} · {esc(kind)}</div><p>{esc(summary)}</p>{extra}</div>')
+                extra=(f"<p><span>Symptoms:</span> {esc(symptoms)}</p>" if symptoms else "")+(f"<p><span>Medications discussed:</span> {esc(medication_text)}</p>" if meds else "")
+                cls=" tl-appt" if kind.startswith("Appointment") else ""
+                html_events.append(f'<div class="tl-item{cls}"><span class="tl-dot"></span><div class="tl-head"><span class="tl-date">{esc(pretty_date(dt))}</span><span class="tl-kind">{esc(kind)}</span></div><div class="tl-body"><p>{esc(summary)}</p>{extra}</div></div>')
             st.markdown('<div class="timeline">'+''.join(html_events)+'</div>',unsafe_allow_html=True)
-        st.caption("Structured consultation events only. Raw audio transcripts are not displayed.")
+        st.caption("Structured consultation events only. Raw audio transcripts are not shown.")

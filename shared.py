@@ -1,4 +1,4 @@
-"""CareNote - Local clinical assistant demo. Synthetic data only."""
+"""CareNote - Clinical assistant demo."""
 
 import asyncio
 import json
@@ -208,7 +208,7 @@ def display_consultation_report():
                 help="Only select after verifying the slot is available. A spoken request alone does not create a booking.",
             )
             submitted = st.form_submit_button(
-                "Save Patient Record & Continue", type="primary", use_container_width=True
+                "Save Patient Record & Continue", type="primary", width="stretch"
             )
 
         if submitted:
