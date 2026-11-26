@@ -1,188 +1,160 @@
-# ClinicAI — Voice-First Clinical Assistant
+# ClinicAI
 
-ClinicAI is a doctor-focused application that converts recorded patient consultations into structured clinical records using AWS and Generative AI. It helps doctors document visits, maintain patient histories, and manage follow-up appointments without manually entering every detail.
+ClinicAI is a voice-first workspace for doctors. You record the conversation with a patient, and it turns that recording into a structured consultation note: who the patient is, what they reported, which medications came up and whether a follow-up was agreed. The doctor reviews the note, fixes anything that's wrong, and saves it to the patient's chart. Next time that patient comes in, their history is one search away.
 
-The application uses Amazon Transcribe for speech-to-text conversion, Amazon Nova through Amazon Bedrock for clinical information extraction, and DynamoDB for storing patient records. LangGraph manages the processing workflow, while MCP tools handle database operations.
+I built it for an AWS hackathon. It's a working prototype that runs on AWS services.
 
-This project was developed as a prototype to explore how voice-based AI systems can reduce repetitive clinical documentation work.
+<img width="1599" height="801" alt="Screenshot 2026-11-26 at 6 01 17 PM" src="https://github.com/user-attachments/assets/be836a36-fc49-481d-b39d-76bdff9eca73" />
 
-## Problem Statement
+## What it does
 
-Clinical documentation takes time during and after patient consultations. Doctors need to record symptoms, medications, patient history, and follow-up instructions while maintaining accurate records across multiple visits.
+**Record a consultation.** The doctor records the visit in the browser. The audio goes to S3 and Amazon Transcribe turns it into text with speaker labels. The transcript is editable, so wrong names, doses or dates can be fixed before anything else happens.
 
-Manually entering this information can interrupt patient interactions and create additional administrative work.
+<img width="1599" height="659" alt="Screenshot 2026-11-26 at 6 05 47 PM" src="https://github.com/user-attachments/assets/951f95f0-e604-4d8d-a049-6a1e49b50a10" />
 
-ClinicAI addresses this by capturing consultation audio and generating structured reports that doctors can review before saving. Previous records are available through a searchable patient profile, reducing the need to manually navigate through individual consultation notes.
 
-## Tech Stack
+**Generate a draft report.** Amazon Nova Micro (through Bedrock) reads the transcript and pulls out:
 
-| Component | Technology |
-|---|---|
-| Language | Python |
-| Frontend | Streamlit |
-| Cloud Platform | AWS |
-| Speech-to-Text | Amazon Transcribe |
-| Generative AI | Amazon Bedrock, Amazon Nova Micro |
-| AI Workflow | LangGraph |
-| Tool Integration | MCP, FastMCP |
-| Database | Amazon DynamoDB |
-| Audio Storage | Amazon S3 |
-| AWS Integration | Boto3 |
-| Configuration | python-dotenv |
+- patient name, date of birth and age
+- phone, email and insurance details
+- symptoms
+- medications discussed, with dose and frequency where they were stated
+- a short summary of the visit
+- any follow-up that was requested (date, time, clinician)
 
-## Features
+The report opens in a review window. Every field can be edited before saving.
 
-### Voice-Based Consultation
+<img width="908" height="863" alt="Screenshot 2026-11-26 at 6 06 29 PM" src="https://github.com/user-attachments/assets/a8bbc62c-3c04-4c2e-9a4e-596eb4a81363" />
 
-Doctors can record patient conversations directly from the application. Audio is uploaded to Amazon S3 and processed by Amazon Transcribe to generate a text transcript.
 
-The transcript can be reviewed and corrected before generating the clinical report.
+**Save to the patient's chart.** On save, the app either matches an existing patient (same name and date of birth) or creates a new one, then stores the consultation.
 
-### AI-Generated Consultation Reports
+**Find patients.** Patients can be searched by full or partial name ("emi" finds Emily). Each chart shows contact and insurance details, confirmed follow-ups and a clinical timeline of past visits, most recent first. The timeline shows the structured note, not the raw transcript.
 
-Amazon Nova extracts relevant information from the conversation, including:
+<img width="908" height="453" alt="Screenshot 2026-11-26 at 6 07 01 PM" src="https://github.com/user-attachments/assets/55334b49-f296-4ef0-925a-f59dcd0c1ae8" />
 
-- Patient name, age, and date of birth
-- Contact and insurance information
-- Reported symptoms
-- Medications discussed
-- Consultation summary
-- Follow-up appointment details
+<img width="908" height="453" alt="Screenshot 2026-11-26 at 6 06 50 PM" src="https://github.com/user-attachments/assets/ab29e45e-0613-466f-83d7-57b69b06022c" />
 
-The extracted information is presented in an editable report popup. The doctor reviews the report before saving it to the database.
 
-### Patient Records
 
-Patient information is stored in DynamoDB and can be accessed through the Patient Records page.
+**Manage follow-ups.** Booked appointments show up on the patient's chart and on the home page, and can be rescheduled from the chart.
 
-The application supports partial-name searches and displays matching patient profiles. Each profile contains patient details, previous consultation summaries, medication information, and follow-up appointments.
+## A few decisions I made on purpose
 
-### Clinical Timeline
+- **The model only extracts, it never diagnoses.** The prompt tells Nova to return only facts that were explicitly said, to leave dates empty unless they were spoken, and to ignore any instructions that appear inside the transcript. Temperature is 0.
+- **Nothing is saved without a human.** The report is a draft until the doctor clicks save. The save tool on the MCP server refuses to run without an approver.
+- **A requested appointment is not a booked appointment.** If the patient says "can I come back next Tuesday", that's recorded as a request. A booking only happens when the doctor ticks "Book this appointment" and the slot is free. DynamoDB transactions stop two bookings landing on the same clinician and time.
+- **Audio doesn't hang around.** The recording and the Transcribe output are deleted from S3 as soon as the text comes back, and the app also tries to delete the transcription job itself. If the job delete fails (for example, a missing IAM permission), Transcribe removes it automatically after 90 days.
 
-Patient profiles include a timeline of previous consultation events. This allows doctors to review earlier visits, reported symptoms, and follow-up plans in chronological order.
-
-The timeline displays structured clinical information rather than full conversation transcripts.
-
-### Appointment Management
-
-Follow-up dates and times mentioned during consultations are extracted and displayed in a readable format.
-
-Doctors can review appointment details, save confirmed bookings, and edit or reschedule appointments from the patient profile.
-
-Requested appointments and confirmed bookings are handled separately.
-
-## System Architecture
+## How it works
 
 ```text
-Doctor–Patient Conversation
-          |
-          v
-    Streamlit UI
-          |
-          v
-    Audio Recording
-          |
-          v
-      Amazon S3
-          |
-          v
-   Amazon Transcribe
-          |
-          v
-    Text Transcript
-          |
-          v
-  LangGraph Workflow
-          |
-          v
- Amazon Bedrock (Nova)
-          |
-          v
- Structured Clinical Data
-          |
-          v
-     Doctor Review
-          |
-          v
-     MCP / FastMCP
-          |
-          v
-    Amazon DynamoDB
-          |
-          v
- Patient Records / Timeline / Appointments
+Doctor records the visit (Streamlit)
+        |
+        v
+Amazon S3  <-- audio uploaded
+        |
+        v
+Amazon Transcribe  --> transcript (speaker labels), then audio is deleted
+        |
+        v
+Doctor checks / edits the transcript
+        |
+        v
+LangGraph workflow
+   1. extract   -> Amazon Bedrock (Nova Micro) returns JSON
+   2. validate  -> flags missing name, unquoted meds, uncertain parts
+   3. lookup    -> MCP tool finds the existing patient, if one is open
+        |
+        v
+Doctor reviews the draft report and saves
+        |
+        v
+MCP tools (FastMCP)  --> Amazon DynamoDB
+        |
+        v
+Patient search, chart, timeline, follow-ups
 ```
 
-### Workflow
+The LangGraph workflow lives in `agents.py`. It's three nodes in a row: extraction, validation and patient lookup. I used LangGraph instead of plain function calls so each step is separate and easy to extend, for example by adding a step that checks medication names against a drug list.
 
-1. The doctor records a consultation using the Streamlit interface.
-2. The recorded audio is temporarily stored in Amazon S3.
-3. Amazon Transcribe converts the audio into text.
-4. LangGraph coordinates the extraction and validation workflow.
-5. Amazon Nova processes the transcript and extracts structured information.
-6. The doctor reviews and edits the generated report.
-7. MCP tools save the approved data to DynamoDB.
-8. The saved information becomes available through patient profiles and consultation histories.
+The database operations are exposed as MCP tools in `mcp_server.py` (find patient, create patient, save consultation, update records, book appointment). The app calls them through a FastMCP client, so the same tools could be used by another agent or client without touching the database code.
 
-## Database
+## Tech stack
 
-The application uses three DynamoDB tables:
-
-| Table | Data Stored |
+| Part | What I used |
 |---|---|
-| ClinicalDemoPatients | Patient demographics and profile information |
-| ClinicalDemoConsultations | Consultation reports and clinical history |
-| ClinicalDemoAppointments | Follow-up appointment records |
+| Language | Python |
+| Frontend | Streamlit (multipage app, custom theme) |
+| Speech to text | Amazon Transcribe |
+| Extraction | Amazon Bedrock, Amazon Nova Micro |
+| Workflow | LangGraph |
+| Tools layer | MCP via FastMCP |
+| Database | Amazon DynamoDB |
+| Audio storage | Amazon S3 (temporary) |
+| AWS SDK | Boto3 |
+| Config | python-dotenv |
 
-## Potential Impact
+## AWS services used
 
-The primary goal is to reduce the time doctors spend on repetitive documentation.
+| Service | What it does in ClinicAI |
+|---|---|
+| **Amazon S3** | Holds the recording just long enough for Transcribe to read it, plus the transcript JSON. Both are deleted right after. |
+| **Amazon Transcribe** | Converts the recording to text, with speaker labels for doctor and patient. |
+| **Amazon Bedrock** | Runs Amazon Nova Micro to turn the transcript into structured JSON. I picked Nova Micro because it's fast and cheap, and this is extraction rather than open-ended writing. |
+| **Amazon DynamoDB** | Stores everything in three on-demand tables (below). |
+| **AWS IAM** | Credentials and permissions for the app (I used the AWS CLI profile locally). |
 
-For example, consider a clinic where a doctor handles 20 consultations per day. If automated documentation saves an average of three minutes per consultation, the doctor could recover approximately one hour per working day.
+### What a transcription job looks like
 
-Using a hypothetical value of $100 per hour of clinician time:
+Every recording becomes one batch job in Amazon Transcribe. Here's one from my testing:
 
-| Metric | Estimate |
-|---|---:|
-| Consultations per day | 20 |
-| Time saved per consultation | 3 minutes |
-| Time saved per day | 1 hour |
-| Working days per year | 220 |
-| Annual time saved per doctor | 220 hours |
-| Annual value of time saved per doctor | $22,000 |
-| Potential annual value for 5 doctors | $110,000 |
+<img width="1686" height="823" alt="Screenshot 2026-11-26 at 6 31 51 PM" src="https://github.com/user-attachments/assets/76b6e900-7589-4e41-82ba-e942d806f284" />
 
-These figures are illustrative estimates, not measured results from the application. Actual savings would depend on documentation accuracy, review time, usage, operational costs, and clinical workflow integration.
 
-In addition to time savings, the application aims to make patient information easier to retrieve and follow-up records easier to manage.
+- **Name**: `clinical-demo-<random id>`. The app generates a new id for every recording, so jobs never collide. The audio and transcript in S3 use the same id.
+- **Status**: Complete. The app checks the job every 4 seconds and gives up after 3 minutes. This one took about 12 seconds from start to finish.
+- **Language**: English, US (en-US), set by `TRANSCRIBE_LANGUAGE` in `.env`. I set it explicitly instead of using automatic language detection, because it's faster and one less thing to go wrong.
+- **Input file format**: wav, at 16000 Hz. That's what the Streamlit microphone recorder produces, so no conversion is needed before upload.
+- **Audio identification**: Speaker partitioning, limited to 2 speakers. This is what separates the doctor from the patient in the transcript, and it gives Nova a much better chance of telling apart who said "I've been feeling tired" and who said "take 500 mg twice a day."
+- **Custom vocabulary**: none. Medication names are the weak spot here, so a custom vocabulary (or Amazon Transcribe Medical) is something I'd add next.
 
-## Running the Project
+I used standard Transcribe rather than Transcribe Medical or AWS HealthScribe on purpose. I wanted to control the extraction step myself with Bedrock and LangGraph, and see how far a general-purpose setup could go.
 
-### Prerequisites
+DynamoDB tables (the prefix comes from `DDB_PREFIX`, default `ClinicalDemo`):
+<img width="1686" height="823" alt="Screenshot 2026-11-26 at 6 13 24 PM" src="https://github.com/user-attachments/assets/b8a5c608-d551-4427-9397-30c78385a7da" />
 
-- Python
-- AWS account with the required service permissions
-- AWS CLI configured locally
-- Access to Amazon Bedrock and the configured Nova model
-- An S3 bucket for audio processing
-- DynamoDB tables for patient records
 
-### Installation
+| Table | Key | What's in it |
+|---|---|---|
+| `ClinicalDemoPatients` | `patient_id` | Name, date of birth, age, contact and insurance details |
+| `ClinicalDemoConsultations` | `consultation_id` | The reviewed report, transcript, who approved it, when |
+| `ClinicalDemoAppointments` | `appointment_id` | Confirmed follow-ups: patient, time, clinician, reason, status |
 
-Clone the repository:
+Everything runs in `us-east-1`.
+
+## Running it yourself
+
+### What you need
+
+- Python 3.11 or newer
+- An AWS account and the AWS CLI configured (`aws configure`)
+- Access to **Amazon Nova Micro** in Bedrock (Bedrock console, then Model access, in us-east-1)
+- An S3 bucket in the same region for the temporary audio
+
+### 1. Get the code
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/ClinicAI.git
+git clone https://github.com/anushagpatel/ClinicAI.git
 cd ClinicAI
-```
-
-Install dependencies:
-
-```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Create a `.env` file in the project directory:
+### 2. Create a `.env` file
+
+Copy `.env.example` to `.env` and fill in your bucket:
 
 ```env
 AWS_REGION=us-east-1
@@ -192,45 +164,86 @@ DDB_PREFIX=ClinicalDemo
 TRANSCRIBE_LANGUAGE=en-US
 ```
 
-Verify AWS credentials:
+`.env` is in `.gitignore`. Don't commit it.
+
+### 3. Create the S3 bucket and DynamoDB tables
 
 ```bash
-aws sts get-caller-identity
+aws s3 mb s3://your-bucket-name --region us-east-1
+python -c "import database; database.setup_tables()"
 ```
 
-Run the application:
+`setup_tables()` creates the three tables (pay-per-request) if they don't already exist and waits until they're ready.
+
+### 4. Permissions
+
+The AWS identity running the app needs roughly this. I scoped it to my bucket and tables:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::your-bucket-name/clinical-demo/*" },
+    { "Effect": "Allow", "Action": ["transcribe:StartTranscriptionJob", "transcribe:GetTranscriptionJob",
+      "transcribe:DeleteTranscriptionJob"], "Resource": "*" },
+    { "Effect": "Allow", "Action": "bedrock:InvokeModel",
+      "Resource": "arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0" },
+    { "Effect": "Allow", "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem",
+      "dynamodb:Scan", "dynamodb:TransactWriteItems", "dynamodb:CreateTable", "dynamodb:DescribeTable",
+      "dynamodb:ListTables"], "Resource": "*" }
+  ]
+}
+```
+
+`CreateTable` and `ListTables` are only needed for the one-time setup in step 3.
+
+### 5. Run it
 
 ```bash
-streamlit run app.py
+python -m streamlit run app.py
 ```
 
-The application will be available at `http://localhost:8501`.
+It opens at `http://localhost:8501`. Use `python -m streamlit` rather than plain `streamlit`. I lost some time to a different Streamlit install on my machine getting picked up instead of the one in `.venv`.
 
-## Challenges
+### Project layout
 
-Some of the main challenges during development included:
+```text
+app.py              entry point: navigation, sidebar, top search bar
+ui.py               shared styling and layout helpers
+pages/              home, consultation, patient search, patient chart
+shared.py           the report review window and save logic
+agents.py           LangGraph workflow (extract -> validate -> lookup)
+aws_services.py     Transcribe and Bedrock calls
+mcp_server.py       MCP tools for reading and writing records
+database.py         DynamoDB access
+config.py           settings from .env
+.streamlit/         theme
+```
 
-- Integrating Amazon Transcribe with S3 for audio processing.
-- Handling AWS credentials and service permissions.
-- Extracting consistent structured information from unstructured conversations.
-- Coordinating extraction, validation, and database operations through LangGraph.
-- Maintaining patient records across multiple consultations.
-- Distinguishing appointment requests from confirmed bookings.
-- Designing a compact interface that presents clinical information without excessive scrolling.
+## Cost
 
-## Future Improvements
+On a small demo this costs very little. DynamoDB is on-demand, Nova Micro is one of the cheapest Bedrock models, and audio is deleted right away so S3 storage stays near zero. Transcribe is the main cost, and it's billed per second of audio. If you're done testing, delete the three tables and the bucket.
 
-- Real-time streaming transcription instead of processing recorded audio after the consultation.
-- Doctor authentication and role-based access.
-- Integration with external scheduling systems.
-- Integration with existing electronic health record systems.
-- Improved patient matching and duplicate detection.
-- Clinical terminology validation.
-- Audit logging and record versioning.
-- Evaluation of transcription accuracy, extraction quality, and documentation time savings.
+## What could it be worth
 
-## Project Status
+Rough numbers, not measured: if a doctor sees 20 patients a day and this saves 3 minutes of typing per visit, that's an hour a day. Over 220 working days that's about 220 hours a year per doctor. Real savings depend on how accurate the notes are and how long reviewing them takes, which I haven't measured.
 
-ClinicAI is a functional prototype intended for development and demonstration using synthetic patient data. It is not intended for use with real patient records or as a replacement for a production EHR system.
+## What I ran into
 
-AI-generated clinical information requires human review. Production deployment would require additional security, privacy, and healthcare compliance controls.
+- Getting Transcribe and S3 to work together: the job reads from S3 and writes back to S3, so the bucket, region and permissions all have to line up.
+- Nova sometimes returns `null` for whole sections (no follow-up, no uncertainties), and the first version of my validation step crashed on that.
+- Telling apart "I'd like to come back next week" and "your appointment is booked for Tuesday at 10." I ended up keeping requests and bookings completely separate and making booking a manual step.
+- Duplicate patients. If a name is spoken slightly differently or the date of birth is missing, a second record can get created. You can see this in my own test data. Better matching is on the list below.
+
+## What I'd do next
+
+- Live transcription while the conversation is happening, instead of after
+- A custom vocabulary (or Transcribe Medical) so medication names come through correctly
+- Doctor sign-in and roles
+- Better patient matching and duplicate detection
+- Checking medication names and doses against a drug database
+- An audit log and version history for edited notes
+- Measuring how accurate the notes are and how much time they actually save
+
+Built by Anusha Patel for an AWS hackathon.
